@@ -16,16 +16,18 @@ import {
   type RoleState,
 } from '../../shared/types';
 import { formatClock, isValidSeedInput, normalizeSeedInput } from '../format';
+import { RoomChat, type ChatSendResult } from './RoomChat';
 
 interface DebriefScreenProps {
   state: RoleState;
   starting: boolean;
   error: string | null;
   onPlayAgain: (seed?: string) => Promise<void>;
+  onChat: (text: string) => Promise<ChatSendResult>;
   onLeave: () => Promise<void>;
 }
 
-export function DebriefScreen({ state, starting, error, onPlayAgain, onLeave }: DebriefScreenProps) {
+export function DebriefScreen({ state, starting, error, onPlayAgain, onChat, onLeave }: DebriefScreenProps) {
   const game = state.game_over;
   const [seedDraft, setSeedDraft] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -228,6 +230,7 @@ export function DebriefScreen({ state, starting, error, onPlayAgain, onLeave }: 
       <button type="button" className="btn btn-leave" onClick={leave} disabled={leaving}>
         <LogOut size={17} /> {leaving ? 'Leaving…' : 'Leave Room'}
       </button>
+      <RoomChat roomCode={state.room_code} messages={state.chat} onSend={onChat} />
     </div>
   );
 }

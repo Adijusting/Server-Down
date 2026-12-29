@@ -12,6 +12,7 @@ import {
 import { solveBreaker, solveFirewall, solveRollback, viewsFromStates } from './solvers';
 
 const TOP_LEVEL_KEYS = [
+  'chat',
   'elapsed_sec',
   'game_over',
   'latest_penalty',
@@ -545,6 +546,127 @@ describe('secret isolation', () => {
         assertSafeState(state, `mode ${count} final`, allTokens, count);
       }
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 4b. In-room text chat
+// ---------------------------------------------------------------------------
+
+describe('in-room text chat', () => {
+  it('shares trimmed messages with the room, validates input, and never changes game state', async () => {
+    const clock = { now: 1_800_000_000_000 };
+    const store = new MemoryStore();
+    const service = new GameService(store, () => clock.now);
+    const host = await service.createRoom({ display_name: 'Ada', seed: 'CHAT-1', now: clock.now });
+    const code = host.state.room_code;
+    const bolt = await service.joinRoom({ display_name: 'Bolt', room_code: code, now: clock.now });
+    const cy = await service.joinRoom({ display_name: 'Cy', room_code: code, now: clock.now });
+    const hostToken = host.player_token;
+    const guestToken = bolt.player_token;
+
+    // Lobby: whitespace is trimmed, sender is the server-side display name, no time is shown.
+    clock.now += 1000;
+    const sent = await service.sendChat(code, hostToken, '  Check LED-3 first  ', clock.now);
+    expect(sent.chat).toEqual([
+      { id: 1, sender: 'Ada', text: 'Check LED-3 first', elapsed_sec: 0, is_you: true },
+    ]);
+
+    const guestView = await service.getRoleState(code, guestToken, clock.now);
+    expect(guestView.chat).toEqual([
+      { id: 1, sender: 'Ada', text: 'Check LED-3 first', elapsed_sec: 0, is_you: false },
+    ]);
+    expect(JSON.stringify(guestView.chat)).not.toContain(hostToken);
+    expect(JSON.stringify(guestView.chat)).not.toContain(guestToken);
+
+    // Empty, whitespace-only, over-long and non-string messages are rejected without touching play.
+    for (const bad of ['', '   ', 'x'.repeat(201), 'bad\u0007bell', 42, null]) {
+      await expectReject(service.sendChat(code, guestToken, bad, clock.now), 'INVALID_MESSAGE');
+    }
+    await expectReject(service.sendChat(code, 'f'.repeat(64), 'hello', clock.now), 'SESSION_INVALID');
+    await expectReject(
+      dispatchIntent(service, {
+        intent: 'sendChat',
+        room_code: code,
+        player_token: guestToken,
+        text: 'hello',
+        stage: 2,
+      }),
+      'INVALID_INTENT',
+    );
+    // The 200-character limit counts visible characters, so 200 emoji fit.
+    const emoji = '😀'.repeat(200);
+    const emojiView = await service.sendChat(code, guestToken, emoji, clock.now);
+    expect(emojiView.chat[1]).toMatchObject({ sender: 'Bolt', text: emoji, is_you: true });
+    expect(emojiView.mistakes).toBe(0);
+    expect(emojiView.stage).toBe(1);
+
+    // Game start keeps the lobby chat; active messages carry the server elapsed time.
+    clock.now += 1000;
+    await service.getRoleState(code, cy.player_token, clock.now);
+    const started = await service.startGame(code, hostToken, undefined, clock.now);
+    expect(started.status).toBe('active');
+    expect(started.chat).toHaveLength(2);
+
+    clock.now += 4200;
+    const active = await service.sendChat(code, hostToken, 'Cut the amber dotted wire', clock.now);
+    expect(active.chat).toHaveLength(3);
+    expect(active.chat[2]).toMatchObject({
+      sender: 'Ada',
+      text: 'Cut the amber dotted wire',
+      elapsed_sec: 4,
+      is_you: true,
+    });
+    expect(active.stage).toBe(1);
+    expect(active.mistakes).toBe(0);
+    expect(active.latest_penalty).toBeNull();
+    expect(active.role).toBe('operator');
+
+    const otherView = await service.getRoleState(code, cy.player_token, clock.now);
+    expect(otherView.chat[2]).toMatchObject({ sender: 'Ada', elapsed_sec: 4, is_you: false });
+    expect(otherView.chat.map((message) => message.is_you)).toEqual([false, false, false]);
+  });
+
+  it('clears chat when the host starts a new game', async () => {
+    const room = await startHarness(3, 'CHAT-2', 'CHAT-2');
+    const puzzles = generatePuzzles(room.seed);
+    const { tokens } = await statesWithTokens(room);
+
+    room.clock.now += 1000;
+    const withChat = await room.service.sendChat(
+      room.code,
+      tokens.operator!,
+      'Cut the amber dotted wire',
+      room.clock.now,
+    );
+    expect(withChat.chat).toHaveLength(1);
+
+    await room.service.submitAction(
+      room.code,
+      tokens.operator!,
+      'cut_wire',
+      { color: puzzles.breaker.target_wire },
+      room.clock.now,
+    );
+    for (const [key, value] of Object.entries(puzzles.firewall.target_ports)) {
+      if (Boolean(puzzles.firewall.initial_ports[key]) !== Boolean(value)) {
+        await room.service.submitAction(room.code, tokens.operator!, 'toggle_port', { port: Number(key) }, room.clock.now);
+      }
+    }
+    await room.service.submitAction(room.code, tokens.operator!, 'apply_firewall', {}, room.clock.now);
+    for (const tokenId of puzzles.rollback.target_sequence) {
+      await room.service.submitAction(room.code, tokens.operator!, 'push_token', { token: tokenId }, room.clock.now);
+    }
+    const won = await room.service.getRoleState(room.code, tokens.operator!, room.clock.now);
+    expect(won.status).toBe('won');
+    expect(won.chat).toHaveLength(1);
+
+    // Play Again (Replay) starts a clean room with no messages from the last outage.
+    await statesWithTokens(room);
+    room.clock.now += 1000;
+    const replay = await room.service.startGame(room.code, tokens.operator!, 'CHAT-3', room.clock.now);
+    expect(replay.status).toBe('active');
+    expect(replay.chat).toEqual([]);
   });
 });
 

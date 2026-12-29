@@ -1,6 +1,6 @@
 # Server Down
 
-A real-time co-op party game for 3–5 phones. Your team is the on-call crew for a simulated IT outage. Talk out loud, share what each screen shows, and fix all three stages before the 5-minute limit or three mistakes.
+A real-time co-op party game for 3–5 phones. Your team is the on-call crew for a simulated IT outage. Talk out loud or type in the room chat, share what each screen shows, and fix all three stages before the 5-minute limit or three mistakes.
 
 **Play now:** https://server-down-8y7qrj.freebuff.site
 
@@ -9,7 +9,7 @@ A real-time co-op party game for 3–5 phones. Your team is the on-call crew for
 1. **Host a room.** Pick "Host a room", enter a display name, and share the room code or invite link with your team.
 2. **Join the room.** Teammates pick "Join a room" and enter the code (the invite link fills it in).
 3. **Start the outage.** The host starts when 3–5 players are connected.
-4. **Talk and solve.** Every player gets a secret role that sees only one piece of the answer. No one has the whole answer alone.
+4. **Talk and solve.** Every player gets a secret role that sees only one piece of the answer. No one has the whole answer alone. If you cannot talk out loud, use the in-room text chat.
 
 ### Host-only controls
 
@@ -37,6 +37,17 @@ The host is always the **Operator**, the only role with tap controls. Everyone e
 - A wrong wire, a rejected firewall Apply, or a wrong token counts as a mistake. Toggling ports is free.
 - Both the client and the server ignore accidental double taps, so a duplicate tap never costs a penalty.
 
+### In-room text chat
+
+Every room has a small text chat, so teams that cannot talk out loud can still share clues. Tap **Chat** at the bottom right on the lobby, game, or debrief screen. Messages go to every player in the room and show the sender name and, during an outage, the elapsed time.
+
+- Each message can have 1–200 characters. Chat is plain text.
+- Chat never changes the stage, clock, mistakes, or score.
+- The server keeps the last 100 messages for the room.
+- Chat stays when the first outage starts, and clears when the host starts a replay after a finished game.
+
+The server checks the session token, trims the text, and rejects empty, over-long, or unexpected input.
+
 ### Daily Challenge
 
 The start screen shows today's daily seed, for example `DAILY-20261229`. The daily seed rolls over at 00:00 UTC, so every team gets the same three puzzles. Press "Host Daily Challenge" to create a room with that seed, then compare final scores with other teams. The host can also enter any custom seed in the lobby or replay with a new one.
@@ -49,10 +60,10 @@ No sign-up and no downloads. A tab keeps its session token in `sessionStorage` a
 
 - TypeScript, React 19, Vite 7, Lucide icons
 - Cloudflare Worker (single fetch handler) with static assets
-- Cloudflare D1 for room, player, and audit storage
+- Cloudflare D1 for room, player, audit, and chat storage
 - No game framework: plain `fetch` API and a 750 ms state poll
 
-The server is authoritative. Clients send intents only. The server checks every field, applies the rules, and builds a separate view for each role. Puzzle answers and player tokens never go to the client. Room updates use a version check and a unique commit ID so two fast actions cannot both win.
+The server is authoritative. Clients send intents only. The server checks every field, applies the rules, and builds a separate view for each role. Puzzle answers and player tokens never go to the client. Room updates use a version check and a unique commit ID so two fast actions cannot both win. Chat messages are stored in their own table and do not change the room version.
 
 ## Project layout
 
@@ -72,7 +83,7 @@ src/
   client/
     App.tsx                 App state, polling, routing between screens
     api.ts                  API client
-    components/             Start/lobby, game, role views, debrief
+    components/             Start/lobby, game, role views, debrief, room chat
     styles.css              Mobile-first styles
 tests/
   game.test.ts              Service tests: solve, penalties, concurrency, rollback
@@ -99,7 +110,7 @@ For UI-only work, run `npm run dev` (Vite on port 5173). Most game actions need 
 ## Tests
 
 ```bash
-npm test        # 14 tests
+npm test        # 16 tests
 npm run typecheck
 ```
 
@@ -112,6 +123,7 @@ The tests cover:
 - Concurrent duplicate actions cause one penalty only; duplicate taps inside 400 ms are non-penalizing.
 - Database rollback reset after a wrong token, across 50 seeds.
 - Daily seed format and same-day determinism.
+- In-room chat: trimmed messages reach every player, invalid input is rejected, chat does not affect play, and a replay clears chat.
 
 ## API
 
@@ -123,8 +135,9 @@ All game calls are `POST` JSON requests.
 | `/api/intent` | `{ intent: "joinRoom", display_name, room_code }` | Join an existing room |
 | `/api/intent` | `{ intent: "startGame", room_code, player_token, seed? }` | Host starts or replays |
 | `/api/intent` | `{ intent: "submitAction", room_code, player_token, op, payload }` | Game move (`cut_wire`, `toggle_port`, `apply_firewall`, `push_token`) |
+| `/api/intent` | `{ intent: "sendChat", room_code, player_token, text }` | Send a chat message (1–200 characters) |
 | `/api/intent` | `{ intent: "leave", room_code, player_token }` | Leave the room |
-| `/api/state` | `{ room_code, player_token }` | Poll your role view |
+| `/api/state` | `{ room_code, player_token }` | Poll your role view, including the latest chat messages |
 
 Unknown fields are rejected. `createRoom` and `joinRoom` return the `player_token` once; it must stay on the client.
 

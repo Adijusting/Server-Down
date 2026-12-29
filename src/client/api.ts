@@ -15,6 +15,7 @@ export type IntentBody =
       op: string;
       payload: Record<string, unknown>;
     }
+  | { intent: 'sendChat'; room_code: string; player_token: string; text: string }
   | { intent: 'leave'; room_code: string; player_token: string };
 
 async function postJson(path: string, body: unknown): Promise<ApiResponse> {

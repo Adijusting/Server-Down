@@ -1,7 +1,9 @@
-import type { AuditEvent } from '../shared/types';
+import { CHAT_HISTORY_LIMIT, type AuditEvent } from '../shared/types';
 import type {
+  ChatRecord,
   GameStore,
   LeaveParams,
+  NewChatMessage,
   PlayerRecord,
   RoomRecord,
   StartRoomParams,
@@ -71,6 +73,16 @@ const SCHEMA = [
     detail TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_audit_room ON audit_log (room_code, id)`,
+  `CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_code TEXT NOT NULL,
+    player_id TEXT NOT NULL,
+    sender_name TEXT NOT NULL,
+    text TEXT NOT NULL,
+    elapsed_sec INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_chat_room ON chat_messages (room_code, id)`,
 ];
 
 let schemaPromise: Promise<void> | null = null;
@@ -262,7 +274,7 @@ export class D1Store implements GameStore {
 
   async startRoom(params: StartRoomParams): Promise<boolean> {
     await ensureSchema(this.db);
-    const { newRoom, expectedVersion, assignments, cutoff, now } = params;
+    const { newRoom, expectedVersion, assignments, cutoff, now, clearChat } = params;
     const roomCode = newRoom.room_code;
     const newVersion = expectedVersion + 1;
     const commitId = newRoom.commit_id;
@@ -304,6 +316,14 @@ export class D1Store implements GameStore {
         )
         .bind(roomCode, cutoff, roomCode, newVersion, commitId),
     ];
+
+    if (clearChat) {
+      statements.push(
+        this.db
+          .prepare(`DELETE FROM chat_messages WHERE room_code = ? AND ${won}`)
+          .bind(roomCode, roomCode, newVersion, commitId),
+      );
+    }
 
     for (const assignment of assignments) {
       statements.push(
@@ -408,6 +428,49 @@ export class D1Store implements GameStore {
       op: row.op,
       accepted: Boolean(row.accepted),
       detail: row.detail,
+    }));
+  }
+
+  async addChatMessage(message: NewChatMessage): Promise<void> {
+    await ensureSchema(this.db);
+    await this.db
+      .prepare(
+        `INSERT INTO chat_messages
+          (room_code, player_id, sender_name, text, elapsed_sec, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        message.room_code,
+        message.player_id,
+        message.sender_name,
+        message.text,
+        message.elapsed_sec,
+        message.created_at,
+      )
+      .run();
+  }
+
+  async listChat(roomCode: string): Promise<ChatRecord[]> {
+    await ensureSchema(this.db);
+    const result = await this.db
+      .prepare(
+        `SELECT id, room_code, player_id, sender_name, text, elapsed_sec, created_at
+         FROM (
+           SELECT id, room_code, player_id, sender_name, text, elapsed_sec, created_at
+           FROM chat_messages WHERE room_code = ? ORDER BY id DESC LIMIT ?
+         )
+         ORDER BY id ASC`,
+      )
+      .bind(roomCode, CHAT_HISTORY_LIMIT)
+      .all<ChatRecord>();
+    return (result.results ?? []).map((row) => ({
+      id: Number(row.id),
+      room_code: row.room_code,
+      player_id: row.player_id,
+      sender_name: row.sender_name,
+      text: row.text,
+      elapsed_sec: Number(row.elapsed_sec),
+      created_at: Number(row.created_at),
     }));
   }
 }

@@ -16,12 +16,14 @@ import { SharedHeader } from './SharedHeader';
 import { DiagnosticsView } from './DiagnosticsView';
 import { ManualView } from './ManualView';
 import { OperatorView } from './OperatorView';
+import { RoomChat, type ChatSendResult } from './RoomChat';
 
 interface GameScreenProps {
   state: RoleState;
   connection: 'online' | 'offline' | 'connecting';
   clockSec: number;
   onAction: ActionHandler;
+  onChat: (text: string) => Promise<ChatSendResult>;
 }
 
 const ROLE_ICONS: Record<Role, LucideIcon> = {
@@ -113,7 +115,7 @@ function RoleBanner({ role, stage, playerCount }: { role: Role; stage: number; p
   );
 }
 
-export function GameScreen({ state, connection, clockSec, onAction }: GameScreenProps) {
+export function GameScreen({ state, connection, clockSec, onAction, onChat }: GameScreenProps) {
   const role = state.role;
   if (!role) return null;
   const playerCount = state.players.length;
@@ -146,6 +148,7 @@ export function GameScreen({ state, connection, clockSec, onAction }: GameScreen
           </span>
         </footer>
       </div>
+      <RoomChat roomCode={state.room_code} messages={state.chat} onSend={onChat} />
     </div>
   );
 }

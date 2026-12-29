@@ -24,6 +24,7 @@ import {
 } from '../../shared/types';
 import { normalizeSeedInput, isValidSeedInput, initials } from '../format';
 import { dailySeedFor } from '../../shared/daily';
+import { RoomChat, type ChatSendResult } from './RoomChat';
 
 interface PreJoinProps {
   initialName: string;
@@ -353,6 +354,7 @@ interface LobbyProps {
   starting: boolean;
   error: string | null;
   onStart: (seed?: string) => Promise<void>;
+  onChat: (text: string) => Promise<ChatSendResult>;
   onLeave: () => Promise<void>;
 }
 
@@ -373,7 +375,7 @@ function fallbackCopy(text: string): boolean {
   }
 }
 
-export function LobbyScreen({ state, connection, starting, error, onStart, onLeave }: LobbyProps) {
+export function LobbyScreen({ state, connection, starting, error, onStart, onChat, onLeave }: LobbyProps) {
   const panel = state.panel as LobbyPanel;
   const me = state.players.find((player) => player.is_you);
   const isHost = Boolean(me?.is_host);
@@ -633,6 +635,7 @@ export function LobbyScreen({ state, connection, starting, error, onStart, onLea
       <button type="button" className="btn btn-leave" onClick={leave} disabled={leaving}>
         <LogOut size={17} /> {leaving ? 'Leaving…' : 'Leave Room'}
       </button>
+      <RoomChat roomCode={state.room_code} messages={state.chat} onSend={onChat} />
     </div>
   );
 }

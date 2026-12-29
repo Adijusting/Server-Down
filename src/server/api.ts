@@ -10,6 +10,7 @@ const CREATE_KEYS = ['intent', 'display_name', 'seed'] as const;
 const JOIN_KEYS = ['intent', 'room_code', 'display_name'] as const;
 const START_KEYS = ['intent', 'room_code', 'player_token', 'seed'] as const;
 const ACTION_KEYS = ['intent', 'room_code', 'player_token', 'op', 'payload'] as const;
+const CHAT_KEYS = ['intent', 'room_code', 'player_token', 'text'] as const;
 const LEAVE_KEYS = ['intent', 'room_code', 'player_token'] as const;
 const STATE_KEYS = ['room_code', 'player_token'] as const;
 
@@ -87,6 +88,16 @@ export async function dispatchIntent(service: GameService, raw: unknown): Promis
       requireStringField(raw, 'player_token', 'SESSION_INVALID', 'Player session is required.'),
       raw.op,
       raw.payload,
+    );
+    return { state };
+  }
+
+  if (intent === 'sendChat') {
+    assertExactKeys(raw, CHAT_KEYS, 'INVALID_INTENT', 'sendChat');
+    const state = await service.sendChat(
+      requireStringField(raw, 'room_code', 'INVALID_ROOM_CODE', 'Room code is required.'),
+      requireStringField(raw, 'player_token', 'SESSION_INVALID', 'Player session is required.'),
+      requireStringField(raw, 'text', 'INVALID_MESSAGE', 'Message must be 1–200 characters.'),
     );
     return { state };
   }

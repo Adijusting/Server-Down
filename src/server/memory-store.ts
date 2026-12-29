@@ -1,7 +1,9 @@
-import type { AuditEvent } from '../shared/types';
+import { CHAT_HISTORY_LIMIT, type AuditEvent } from '../shared/types';
 import type {
+  ChatRecord,
   GameStore,
   LeaveParams,
+  NewChatMessage,
   PlayerRecord,
   RoomRecord,
   StartRoomParams,
@@ -12,6 +14,8 @@ export class MemoryStore implements GameStore {
   private rooms = new Map<string, RoomRecord>();
   private players = new Map<string, PlayerRecord[]>();
   private audit = new Map<string, AuditEvent[]>();
+  private chat = new Map<string, ChatRecord[]>();
+  private nextChatId = 1;
 
   async getRoom(roomCode: string): Promise<RoomRecord | null> {
     const room = this.rooms.get(roomCode);
@@ -23,6 +27,7 @@ export class MemoryStore implements GameStore {
     this.rooms.set(room.room_code, structuredClone(room));
     this.players.set(room.room_code, []);
     this.audit.set(room.room_code, []);
+    this.chat.set(room.room_code, []);
     return true;
   }
 
@@ -88,7 +93,7 @@ export class MemoryStore implements GameStore {
   }
 
   async startRoom(params: StartRoomParams): Promise<boolean> {
-    const { newRoom, expectedVersion, assignments, cutoff, now } = params;
+    const { newRoom, expectedVersion, assignments, cutoff, now, clearChat } = params;
     const current = this.rooms.get(newRoom.room_code);
     if (!current || current.version !== expectedVersion) return false;
 
@@ -98,6 +103,7 @@ export class MemoryStore implements GameStore {
       .map((item) => ({ ...item, role: roleById.get(item.id) ?? null }));
     this.players.set(newRoom.room_code, kept);
     this.audit.set(newRoom.room_code, []);
+    if (clearChat) this.chat.set(newRoom.room_code, []);
     this.rooms.set(newRoom.room_code, {
       ...structuredClone(newRoom),
       version: expectedVersion + 1,
@@ -128,5 +134,17 @@ export class MemoryStore implements GameStore {
 
   async listAudit(roomCode: string): Promise<AuditEvent[]> {
     return structuredClone(this.audit.get(roomCode) ?? []);
+  }
+
+  async addChatMessage(message: NewChatMessage): Promise<void> {
+    const list = this.chat.get(message.room_code) ?? [];
+    list.push({ ...message, id: this.nextChatId });
+    this.nextChatId += 1;
+    if (list.length > CHAT_HISTORY_LIMIT) list.splice(0, list.length - CHAT_HISTORY_LIMIT);
+    this.chat.set(message.room_code, list);
+  }
+
+  async listChat(roomCode: string): Promise<ChatRecord[]> {
+    return structuredClone(this.chat.get(roomCode) ?? []);
   }
 }

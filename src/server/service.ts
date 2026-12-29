@@ -1,4 +1,5 @@
 import {
+  CHAT_MAX_LEN,
   MAX_MISTAKES,
   MAX_PLAYERS,
   MATCH_TIME_LIMIT_SEC,
@@ -7,6 +8,7 @@ import {
   PRESENCE_WINDOW_MS,
   TOTAL_STAGES,
   type AuditEvent,
+  type ChatMessageView,
   type GameOverView,
   type LobbyPanel,
   type Outcome,
@@ -115,6 +117,18 @@ function normalizeDisplayName(raw: unknown): string {
   const length = [...clean].length;
   if (length < 1 || length > 20 || /[\u0000-\u001f\u007f]/.test(clean)) {
     throw new GameError('INVALID_DISPLAY_NAME', 'Display name must be 1–20 characters.', 400);
+  }
+  return clean;
+}
+
+function normalizeChatText(raw: unknown): string {
+  if (typeof raw !== 'string') {
+    throw new GameError('INVALID_MESSAGE', 'Message must be 1–200 characters.', 400);
+  }
+  const clean = raw.replace(/\r\n?/g, '\n').trim();
+  const length = [...clean].length;
+  if (length < 1 || length > CHAT_MAX_LEN || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(clean)) {
+    throw new GameError('INVALID_MESSAGE', 'Message must be 1–200 characters.', 400);
   }
   return clean;
 }
@@ -497,6 +511,15 @@ export class GameService {
       );
     }
 
+    const chatRows = await this.store.listChat(roomCode);
+    const chat: ChatMessageView[] = chatRows.map((message) => ({
+      id: message.id,
+      sender: message.sender_name,
+      text: message.text,
+      elapsed_sec: message.elapsed_sec,
+      is_you: message.player_id === actor.id,
+    }));
+
     let gameOver: GameOverView | null = null;
     if (room.status === 'won' || room.status === 'failed') {
       const audits = await this.store.listAudit(roomCode);
@@ -529,6 +552,7 @@ export class GameService {
       players: projectedPlayers,
       latest_penalty: room.status === 'lobby' ? null : stored.latest_penalty,
       game_over: gameOver,
+      chat,
     };
   }
 
@@ -631,6 +655,8 @@ export class GameService {
         assignments,
         cutoff: now - PRESENCE_WINDOW_MS,
         now,
+        // Keep lobby chat for the first game; clear old messages on Play Again.
+        clearChat: room.status !== 'lobby',
       });
       if (started) {
         return this.getRoleState(roomCode, token, now);
@@ -910,6 +936,46 @@ export class GameService {
         false,
       );
     }
+
+    return this.getRoleState(roomCode, token, now);
+  }
+
+  // ---------------------------------------------------------------------------
+  // sendChat: plain text for the room. Chat never changes game state or scores.
+  // ---------------------------------------------------------------------------
+
+  async sendChat(
+    roomCodeInput: string,
+    playerTokenInput: string,
+    textInput: unknown,
+    nowOverride?: number,
+  ): Promise<RoleState> {
+    const now = nowOverride ?? this.now();
+    const roomCode = normalizeRoomCode(roomCodeInput);
+    const token = parseToken(playerTokenInput);
+    const text = normalizeChatText(textInput);
+
+    const room = await this.store.getRoom(roomCode);
+    if (!room) throw new GameError('ROOM_NOT_FOUND', 'That room no longer exists.', 404);
+
+    const players = await this.store.listPlayers(roomCode);
+    const actor = authenticate(players, token);
+
+    let elapsedSec = 0;
+    if (room.status === 'active') {
+      elapsedSec = Math.min(this.activeElapsed(room, now), MATCH_TIME_LIMIT_SEC);
+    } else if (room.status === 'won' || room.status === 'failed') {
+      elapsedSec = room.finished_elapsed_sec ?? 0;
+    }
+
+    await this.store.addChatMessage({
+      room_code: roomCode,
+      player_id: actor.id,
+      sender_name: actor.display_name,
+      text,
+      elapsed_sec: elapsedSec,
+      created_at: now,
+    });
 
     return this.getRoleState(roomCode, token, now);
   }

@@ -37,6 +37,25 @@ export interface PlayerRecord {
   connected: number;
 }
 
+export interface ChatRecord {
+  id: number;
+  room_code: string;
+  player_id: string;
+  sender_name: string;
+  text: string;
+  elapsed_sec: number;
+  created_at: number;
+}
+
+export interface NewChatMessage {
+  room_code: string;
+  player_id: string;
+  sender_name: string;
+  text: string;
+  elapsed_sec: number;
+  created_at: number;
+}
+
 export interface RoleAssignment {
   id: string;
   role: Role;
@@ -57,6 +76,8 @@ export interface StartRoomParams {
   assignments: RoleAssignment[];
   cutoff: number;
   now: number;
+  /** True for Play Again so no messages from the last outage can leak into the new one. */
+  clearChat: boolean;
 }
 
 /**
@@ -78,4 +99,7 @@ export interface GameStore {
   startRoom(params: StartRoomParams): Promise<boolean>;
   commit(room: RoomRecord, expectedVersion: number, audits: AuditEvent[]): Promise<boolean>;
   listAudit(roomCode: string): Promise<AuditEvent[]>;
+  addChatMessage(message: NewChatMessage): Promise<void>;
+  /** Returns the newest messages for a room, oldest first. */
+  listChat(roomCode: string): Promise<ChatRecord[]>;
 }

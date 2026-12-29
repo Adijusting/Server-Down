@@ -19,6 +19,8 @@ export const MIN_PLAYERS = 3;
 export const MAX_PLAYERS = 5;
 export const PRESENCE_WINDOW_MS = 5000;
 export const POLL_INTERVAL_MS = 750;
+export const CHAT_MAX_LEN = 200;
+export const CHAT_HISTORY_LIMIT = 100;
 
 export interface PlayerView {
   display_name: string;
@@ -44,6 +46,14 @@ export interface AuditEvent {
   op: string;
   accepted: boolean;
   detail: string;
+}
+
+export interface ChatMessageView {
+  id: number;
+  sender: string;
+  text: string;
+  elapsed_sec: number;
+  is_you: boolean;
 }
 
 export interface GameOverView {
@@ -85,6 +95,7 @@ export interface RoleState {
   players: PlayerView[];
   latest_penalty: PenaltyView | null;
   game_over: GameOverView | null;
+  chat: ChatMessageView[];
 }
 
 export interface WireView {
@@ -127,7 +138,7 @@ export interface ApiError {
   message: string;
 }
 
-export type IntentName = 'createRoom' | 'joinRoom' | 'startGame' | 'submitAction' | 'leave';
+export type IntentName = 'createRoom' | 'joinRoom' | 'startGame' | 'submitAction' | 'sendChat' | 'leave';
 
 export interface ApiSuccess {
   ok: true;

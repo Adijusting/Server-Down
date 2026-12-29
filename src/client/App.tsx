@@ -33,6 +33,7 @@ import {
 import { DebriefScreen } from './components/DebriefScreen';
 import { GameScreen } from './components/GameScreen';
 import { LobbyScreen, PreJoinScreen } from './components/LobbyScreen';
+import type { ChatSendResult } from './components/RoomChat';
 import { normalizeSeedInput } from './format';
 import { useServerClock } from './useServerClock';
 
@@ -433,6 +434,29 @@ export default function App() {
     [session, showNotice],
   );
 
+  const handleChat = useCallback(
+    async (text: string): Promise<ChatSendResult> => {
+      if (!session) return { ok: false, message: 'You are not in a room.' };
+      const response = await postIntent({
+        intent: 'sendChat',
+        room_code: session.room_code,
+        player_token: session.player_token,
+        text,
+      });
+      if (response.ok && response.state) {
+        setConnection('online');
+        applyStateRef.current(response.state);
+        return { ok: true };
+      }
+      if (!response.ok && response.error.code === 'NETWORK_ERROR') setConnection('offline');
+      return {
+        ok: false,
+        message: response.ok ? 'Could not send the message. Try again.' : response.error.message,
+      };
+    },
+    [session],
+  );
+
   const handleLeave = useCallback(async () => {
     if (!session) return;
     const leaving = session;
@@ -501,6 +525,7 @@ export default function App() {
           starting={startBusy}
           error={startError}
           onStart={handleStart}
+          onChat={handleChat}
           onLeave={handleLeave}
         />
       )}
@@ -511,6 +536,7 @@ export default function App() {
           connection={connection}
           clockSec={clockSec}
           onAction={handleAction}
+          onChat={handleChat}
         />
       )}
 
@@ -520,6 +546,7 @@ export default function App() {
           starting={startBusy}
           error={startError}
           onPlayAgain={handleStart}
+          onChat={handleChat}
           onLeave={handleLeave}
         />
       )}
