@@ -147,7 +147,7 @@ The live site runs on Freebuff Sites (Cloudflare Workers + D1) and uses `sites.m
 
 1. `npm run build`
 2. Bundle the Worker: `npx wrangler deploy --dry-run --outdir .wrangler/worker-dry`
-3. Copy `.wrangler/worker-dry/worker.js` to `sites-build/worker.js`
+3. Copy the worker bundle from `.wrangler/worker-dry` to `sites-build/worker.js` (skip the `README.md` that Wrangler writes there)
 4. Deploy the `sites.manifest.json` project with the Sites tool for the `server-down` site, preview first, then production.
 
 The D1 table schema is created automatically on the first request.

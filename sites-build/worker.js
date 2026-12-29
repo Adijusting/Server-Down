@@ -9,6 +9,8 @@ var MATCH_TIME_LIMIT_SEC = 300;
 var MIN_PLAYERS = 3;
 var MAX_PLAYERS = 5;
 var PRESENCE_WINDOW_MS = 5e3;
+var CHAT_MAX_LEN = 200;
+var CHAT_HISTORY_LIMIT = 100;
 
 // src/server/prng.ts
 function cyrb128(input) {
@@ -540,6 +542,18 @@ function normalizeDisplayName(raw) {
   return clean;
 }
 __name(normalizeDisplayName, "normalizeDisplayName");
+function normalizeChatText(raw) {
+  if (typeof raw !== "string") {
+    throw new GameError("INVALID_MESSAGE", "Message must be 1\u2013200 characters.", 400);
+  }
+  const clean = raw.replace(/\r\n?/g, "\n").trim();
+  const length = [...clean].length;
+  if (length < 1 || length > CHAT_MAX_LEN || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(clean)) {
+    throw new GameError("INVALID_MESSAGE", "Message must be 1\u2013200 characters.", 400);
+  }
+  return clean;
+}
+__name(normalizeChatText, "normalizeChatText");
 function normalizeOptionalSeed(raw) {
   if (raw === void 0) return null;
   if (typeof raw !== "string") {
@@ -862,6 +876,14 @@ var GameService = class {
         { ports: stored.fw_ports, entered: stored.db_entered }
       );
     }
+    const chatRows = await this.store.listChat(roomCode);
+    const chat = chatRows.map((message) => ({
+      id: message.id,
+      sender: message.sender_name,
+      text: message.text,
+      elapsed_sec: message.elapsed_sec,
+      is_you: message.player_id === actor.id
+    }));
     let gameOver = null;
     if (room.status === "won" || room.status === "failed") {
       const audits = await this.store.listAudit(roomCode);
@@ -891,7 +913,8 @@ var GameService = class {
       panel,
       players: projectedPlayers,
       latest_penalty: room.status === "lobby" ? null : stored.latest_penalty,
-      game_over: gameOver
+      game_over: gameOver,
+      chat
     };
   }
   // ---------------------------------------------------------------------------
@@ -973,7 +996,9 @@ var GameService = class {
         expectedVersion: room.version,
         assignments,
         cutoff: now - PRESENCE_WINDOW_MS,
-        now
+        now,
+        // Keep lobby chat for the first game; clear old messages on Play Again.
+        clearChat: room.status !== "lobby"
       });
       if (started) {
         return this.getRoleState(roomCode, token, now);
@@ -1223,6 +1248,34 @@ var GameService = class {
     return this.getRoleState(roomCode, token, now);
   }
   // ---------------------------------------------------------------------------
+  // sendChat: plain text for the room. Chat never changes game state or scores.
+  // ---------------------------------------------------------------------------
+  async sendChat(roomCodeInput, playerTokenInput, textInput, nowOverride) {
+    const now = nowOverride ?? this.now();
+    const roomCode = normalizeRoomCode(roomCodeInput);
+    const token = parseToken(playerTokenInput);
+    const text = normalizeChatText(textInput);
+    const room = await this.store.getRoom(roomCode);
+    if (!room) throw new GameError("ROOM_NOT_FOUND", "That room no longer exists.", 404);
+    const players = await this.store.listPlayers(roomCode);
+    const actor = authenticate(players, token);
+    let elapsedSec = 0;
+    if (room.status === "active") {
+      elapsedSec = Math.min(this.activeElapsed(room, now), MATCH_TIME_LIMIT_SEC);
+    } else if (room.status === "won" || room.status === "failed") {
+      elapsedSec = room.finished_elapsed_sec ?? 0;
+    }
+    await this.store.addChatMessage({
+      room_code: roomCode,
+      player_id: actor.id,
+      sender_name: actor.display_name,
+      text,
+      elapsed_sec: elapsedSec,
+      created_at: now
+    });
+    return this.getRoleState(roomCode, token, now);
+  }
+  // ---------------------------------------------------------------------------
   // leaveRoom
   // ---------------------------------------------------------------------------
   async leaveRoom(roomCodeInput, playerTokenInput, nowOverride) {
@@ -1297,6 +1350,7 @@ var CREATE_KEYS = ["intent", "display_name", "seed"];
 var JOIN_KEYS = ["intent", "room_code", "display_name"];
 var START_KEYS = ["intent", "room_code", "player_token", "seed"];
 var ACTION_KEYS = ["intent", "room_code", "player_token", "op", "payload"];
+var CHAT_KEYS = ["intent", "room_code", "player_token", "text"];
 var LEAVE_KEYS = ["intent", "room_code", "player_token"];
 var STATE_KEYS = ["room_code", "player_token"];
 function requireStringField(body, key, code, message) {
@@ -1355,6 +1409,15 @@ async function dispatchIntent(service, raw) {
       requireStringField(raw, "player_token", "SESSION_INVALID", "Player session is required."),
       raw.op,
       raw.payload
+    );
+    return { state };
+  }
+  if (intent === "sendChat") {
+    assertExactKeys(raw, CHAT_KEYS, "INVALID_INTENT", "sendChat");
+    const state = await service.sendChat(
+      requireStringField(raw, "room_code", "INVALID_ROOM_CODE", "Room code is required."),
+      requireStringField(raw, "player_token", "SESSION_INVALID", "Player session is required."),
+      requireStringField(raw, "text", "INVALID_MESSAGE", "Message must be 1\u2013200 characters.")
     );
     return { state };
   }
@@ -1430,7 +1493,17 @@ var SCHEMA = [
     accepted INTEGER NOT NULL,
     detail TEXT NOT NULL
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_audit_room ON audit_log (room_code, id)`
+  `CREATE INDEX IF NOT EXISTS idx_audit_room ON audit_log (room_code, id)`,
+  `CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_code TEXT NOT NULL,
+    player_id TEXT NOT NULL,
+    sender_name TEXT NOT NULL,
+    text TEXT NOT NULL,
+    elapsed_sec INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_chat_room ON chat_messages (room_code, id)`
 ];
 var schemaPromise = null;
 async function ensureSchema(db) {
@@ -1575,7 +1648,7 @@ var D1Store = class {
   }
   async startRoom(params) {
     await ensureSchema(this.db);
-    const { newRoom, expectedVersion, assignments, cutoff, now } = params;
+    const { newRoom, expectedVersion, assignments, cutoff, now, clearChat } = params;
     const roomCode = newRoom.room_code;
     const newVersion = expectedVersion + 1;
     const commitId = newRoom.commit_id;
@@ -1610,6 +1683,11 @@ var D1Store = class {
         `DELETE FROM players WHERE room_code = ? AND (connected = 0 OR last_seen < ?) AND ${won}`
       ).bind(roomCode, cutoff, roomCode, newVersion, commitId)
     ];
+    if (clearChat) {
+      statements.push(
+        this.db.prepare(`DELETE FROM chat_messages WHERE room_code = ? AND ${won}`).bind(roomCode, roomCode, newVersion, commitId)
+      );
+    }
     for (const assignment of assignments) {
       statements.push(
         this.db.prepare(
@@ -1687,6 +1765,41 @@ var D1Store = class {
       op: row.op,
       accepted: Boolean(row.accepted),
       detail: row.detail
+    }));
+  }
+  async addChatMessage(message) {
+    await ensureSchema(this.db);
+    await this.db.prepare(
+      `INSERT INTO chat_messages
+          (room_code, player_id, sender_name, text, elapsed_sec, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+    ).bind(
+      message.room_code,
+      message.player_id,
+      message.sender_name,
+      message.text,
+      message.elapsed_sec,
+      message.created_at
+    ).run();
+  }
+  async listChat(roomCode) {
+    await ensureSchema(this.db);
+    const result = await this.db.prepare(
+      `SELECT id, room_code, player_id, sender_name, text, elapsed_sec, created_at
+         FROM (
+           SELECT id, room_code, player_id, sender_name, text, elapsed_sec, created_at
+           FROM chat_messages WHERE room_code = ? ORDER BY id DESC LIMIT ?
+         )
+         ORDER BY id ASC`
+    ).bind(roomCode, CHAT_HISTORY_LIMIT).all();
+    return (result.results ?? []).map((row) => ({
+      id: Number(row.id),
+      room_code: row.room_code,
+      player_id: row.player_id,
+      sender_name: row.sender_name,
+      text: row.text,
+      elapsed_sec: Number(row.elapsed_sec),
+      created_at: Number(row.created_at)
     }));
   }
 };
